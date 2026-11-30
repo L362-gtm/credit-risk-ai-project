@@ -1,35 +1,33 @@
 
 import streamlit as st
 import pandas as pd
+import numpy as np
 import joblib
-
+import html
 from pathlib import Path
+from datetime import datetime
+from io import BytesIO
+
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import (
-    accuracy_score,
-    precision_score,
-    recall_score,
-    f1_score,
-    roc_auc_score,
-    confusion_matrix
+    accuracy_score, precision_score, recall_score,
+    f1_score, roc_auc_score, confusion_matrix
 )
 
-# =====================================================
+# ============================================================
 # 1. CONFIGURATION
-# =====================================================
+# ============================================================
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_PATH = BASE_DIR / "data" / "german.data"
 MODEL_PATH = BASE_DIR / "models" / "credit_model.pkl"
 
 FEATURE_COLUMNS = [
-    "checking_account", "duration", "credit_history",
-    "purpose", "credit_amount", "savings",
-    "employment", "installment_rate", "personal_status",
-    "other_debtors", "residence_since", "property",
-    "age", "other_installment_plans", "housing",
-    "existing_credits", "job", "dependents",
-    "telephone", "foreign_worker"
+    "checking_account", "duration", "credit_history", "purpose",
+    "credit_amount", "savings", "employment", "installment_rate",
+    "personal_status", "other_debtors", "residence_since", "property",
+    "age", "other_installment_plans", "housing", "existing_credits",
+    "job", "dependents", "telephone", "foreign_worker"
 ]
 
 COLUMNS = FEATURE_COLUMNS + ["target"]
@@ -41,256 +39,307 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# =====================================================
-# 2. DESIGN PROFESSIONNEL
-# =====================================================
+# ============================================================
+# 2. SESSION STATE
+# ============================================================
 
-st.markdown("""
-<style>
-
-.stApp {
-    background-color: #F4F6FA;
-    color: #17233C;
+defaults = {
+    "language": "Français",
+    "theme": "Clair",
+    "history": [],
+    "last_result": None,
+    "last_applicant": None,
+    "last_prediction": None,
+    "last_probability": None
 }
 
-[data-testid="stSidebar"] {
-    background-color: #101C35;
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+# ============================================================
+# 3. TRADUCTIONS
+# ============================================================
+
+FR = {
+    "Dashboard": "🏠 Dashboard",
+    "evaluate": "📋 Évaluation du crédit",
+    "analysis": "📊 Analyse du modèle",
+    "simulator": "💰 Simulateur",
+    "compare": "⚖️ Comparaison",
+    "history": "🗂️ Historique",
+    "settings": "⚙️ Paramètres",
+    "about": "ℹ️ À propos",
+    "nav": "NAVIGATION",
+    "amount": "Montant du crédit",
+    "duration": "Durée (mois)",
+    "run": "LANCER L'ÉVALUATION",
+    "country": "Pays",
+    "currency": "Monnaie d'affichage",
+    "rate": "Taux annuel hypothétique (%)",
+    "monthly": "Mensualité estimée",
+    "total": "Total remboursé",
+    "interest": "Intérêts estimés",
+    "report": "Télécharger le rapport PDF",
+    "prediction": "Résultat de l'évaluation",
+    "good_prob": "Estimation de bon crédit",
+    "bad_prob": "Estimation de crédit à risque",
+    "disclaimer": (
+        "Outil pédagogique : cette estimation ne constitue pas une décision bancaire. "
+        "Le modèle utilise le German Credit Dataset historique. "
+        "Le pays et la monnaie ne modifient pas son apprentissage."
+    )
 }
 
-[data-testid="stSidebar"] * {
-    color: white !important;
+EN = {
+    "Dashboard": "🏠 Dashboard",
+    "evaluate": "📋 Credit assessment",
+    "analysis": "📊 Model analysis",
+    "simulator": "💰 Loan simulator",
+    "compare": "⚖️ Comparison",
+    "history": "🗂️ History",
+    "settings": "⚙️ Settings",
+    "about": "ℹ️ About",
+    "nav": "NAVIGATION",
+    "amount": "Credit amount",
+    "duration": "Duration (months)",
+    "run": "RUN ASSESSMENT",
+    "country": "Country",
+    "currency": "Display currency",
+    "rate": "Hypothetical annual rate (%)",
+    "monthly": "Estimated monthly payment",
+    "total": "Total repayment",
+    "interest": "Estimated interest",
+    "report": "Download PDF report",
+    "prediction": "Assessment result",
+    "good_prob": "Estimated lower-risk class",
+    "bad_prob": "Estimated higher-risk class",
+    "disclaimer": (
+        "Educational tool: this estimate is not a bank decision. "
+        "The model uses the historical German Credit Dataset. "
+        "Country and currency do not change its training."
+    )
 }
 
-.main-title {
-    color: #142544;
-    font-size: 32px;
-    font-weight: 800;
-    margin-bottom: 5px;
-}
 
-.subtitle {
-    color: #78849A;
-    font-size: 14px;
-    margin-bottom: 25px;
-}
-
-.metric-card {
-    background: white;
-    padding: 22px;
-    border-radius: 14px;
-    border: 1px solid #E8ECF3;
-    box-shadow: 0 3px 12px rgba(20,35,60,0.04);
-    min-height: 125px;
-}
-
-.metric-label {
-    color: #7B879B;
-    font-size: 12px;
-    font-weight: 600;
-}
-
-.metric-value {
-    color: #142544;
-    font-size: 27px;
-    font-weight: 800;
-    margin-top: 10px;
-}
-
-.section-card {
-    background: white;
-    padding: 22px;
-    border-radius: 14px;
-    border: 1px solid #E8ECF3;
-    margin-bottom: 15px;
-}
-
-div.stButton > button,
-div.stFormSubmitButton > button {
-    background-color: #D5A94B;
-    color: #142544;
-    border: none;
-    border-radius: 9px;
-    font-weight: 700;
-}
-
-div.stButton > button:hover,
-div.stFormSubmitButton > button:hover {
-    background-color: #E5BC65;
-    color: #142544;
-}
-
-h1, h2, h3 {
-    color: #142544;
-}
-
-[data-testid="stMetric"] {
-    background-color: white;
-    padding: 15px;
-    border-radius: 12px;
-    border: 1px solid #E8ECF3;
-}
-
-</style>
-""", unsafe_allow_html=True)
+def T(key):
+    translations = FR if st.session_state.language == "Français" else EN
+    return translations.get(key, key)
 
 
-# =====================================================
-# 2B. PERSONALIZED APP THEME
-# =====================================================
-
-st.markdown("""
-<style>
-/* Soft fintech-inspired background */
-.stApp {
-    background:
-      linear-gradient(rgba(244,246,250,0.96), rgba(244,246,250,0.96)),
-      url("https://images.unsplash.com/photo-1639762681485-074b7f938ba0?auto=format&fit=crop&w=1600&q=80");
-    background-size: cover;
-    background-position: center;
-    background-attachment: fixed;
-}
-
-/* Rounded content containers and softer visual hierarchy */
-[data-testid="stMetric"], .metric-card, .section-card {
-    border-radius: 16px !important;
-}
-div[data-testid="stForm"] {
-    border: 1px solid #E5EAF2;
-    border-radius: 16px;
-    padding: 1rem;
-    background: rgba(255,255,255,0.88);
-}
-</style>
-""", unsafe_allow_html=True)
-
-
-# =====================================================
-# 3. DICTIONNAIRE DES CATEGORIES
-# =====================================================
+# ============================================================
+# 4. LIBELLES DU DATASET
+# ============================================================
 
 LABELS = {
-
     "checking_account": {
         "A11": "Solde négatif",
         "A12": "Solde inférieur à 200 DM",
         "A13": "Solde supérieur ou égal à 200 DM",
         "A14": "Aucun compte courant"
     },
-
     "credit_history": {
         "A30": "Aucun crédit antérieur ou crédits remboursés",
-        "A31": "Crédits antérieurs remboursés auprès de cette banque",
+        "A31": "Crédits remboursés auprès de cette banque",
         "A32": "Crédits existants remboursés normalement",
-        "A33": "Retards de remboursement antérieurs",
-        "A34": "Historique de crédit critique"
+        "A33": "Retards antérieurs",
+        "A34": "Historique critique"
     },
-
     "purpose": {
-        "A40": "Achat d'une voiture neuve",
-        "A41": "Achat d'une voiture d'occasion",
-        "A42": "Mobilier et équipements",
-        "A43": "Radio et télévision",
-        "A44": "Appareils électroménagers",
+        "A40": "Voiture neuve",
+        "A41": "Voiture d'occasion",
+        "A42": "Mobilier / équipements",
+        "A43": "Radio / télévision",
+        "A44": "Électroménager",
         "A45": "Réparations",
-        "A46": "Formation et études",
+        "A46": "Formation / études",
         "A48": "Reconversion professionnelle",
         "A49": "Activité professionnelle",
         "A410": "Autres projets"
     },
-
     "savings": {
         "A61": "Épargne inférieure à 100 DM",
-        "A62": "Épargne entre 100 et 500 DM",
-        "A63": "Épargne entre 500 et 1 000 DM",
-        "A64": "Épargne supérieure ou égale à 1 000 DM",
-        "A65": "Épargne inconnue ou inexistante"
+        "A62": "100 à 500 DM",
+        "A63": "500 à 1 000 DM",
+        "A64": "1 000 DM ou plus",
+        "A65": "Inconnue / inexistante"
     },
-
     "employment": {
         "A71": "Sans emploi",
         "A72": "Moins d'un an",
-        "A73": "Entre 1 et 4 ans",
-        "A74": "Entre 4 et 7 ans",
+        "A73": "1 à 4 ans",
+        "A74": "4 à 7 ans",
         "A75": "7 ans ou plus"
     },
-
     "personal_status": {
-        "A91": "Homme divorcé ou séparé",
+        "A91": "Homme divorcé / séparé",
         "A92": "Femme divorcée, séparée ou mariée",
         "A93": "Homme célibataire",
         "A94": "Homme marié ou veuf",
         "A95": "Femme célibataire"
     },
-
     "other_debtors": {
-        "A101": "Aucun autre débiteur",
+        "A101": "Aucun",
         "A102": "Co-emprunteur",
         "A103": "Garant"
     },
-
     "property": {
         "A121": "Bien immobilier",
-        "A122": "Épargne immobilière ou assurance-vie",
-        "A123": "Véhicule ou autre bien",
+        "A122": "Épargne immobilière / assurance-vie",
+        "A123": "Véhicule / autre bien",
         "A124": "Aucun bien connu"
     },
-
     "other_installment_plans": {
-        "A141": "Plan de paiement auprès d'une banque",
-        "A142": "Plan de paiement auprès d'un magasin",
-        "A143": "Aucun autre plan de paiement"
+        "A141": "Plan bancaire",
+        "A142": "Plan auprès d'un magasin",
+        "A143": "Aucun autre plan"
     },
-
     "housing": {
         "A151": "Locataire",
         "A152": "Propriétaire",
         "A153": "Logement gratuit"
     },
-
     "job": {
-        "A171": "Sans emploi ou non qualifié non résident",
-        "A172": "Travailleur non qualifié résident",
+        "A171": "Sans emploi / non qualifié non résident",
+        "A172": "Non qualifié résident",
         "A173": "Employé qualifié",
-        "A174": "Cadre, indépendant ou hautement qualifié"
+        "A174": "Cadre / indépendant / hautement qualifié"
     },
-
     "telephone": {
         "A191": "Pas de téléphone enregistré",
         "A192": "Téléphone enregistré"
     },
-
     "foreign_worker": {
         "A201": "Oui",
         "A202": "Non"
     }
 }
 
-FIELD_LABELS = {
-    "checking_account": "Situation du compte courant",
-    "credit_history": "Historique de crédit",
-    "purpose": "Objet du crédit",
-    "savings": "Situation de l'épargne",
-    "employment": "Ancienneté professionnelle",
-    "personal_status": "Situation personnelle",
-    "other_debtors": "Autres débiteurs",
-    "property": "Patrimoine",
-    "other_installment_plans": "Autres plans de paiement",
-    "housing": "Situation du logement",
-    "job": "Profession",
-    "telephone": "Téléphone",
-    "foreign_worker": "Travailleur étranger"
+COUNTRIES = {
+    "Cameroun": "XAF",
+    "France": "EUR",
+    "Allemagne": "EUR",
+    "États-Unis": "USD",
+    "Royaume-Uni": "GBP",
+    "Canada": "CAD",
+    "Nigeria": "NGN",
+    "Côte d'Ivoire": "XOF",
+    "Sénégal": "XOF",
+    "Maroc": "MAD",
+    "Suisse": "CHF",
+    "Japon": "JPY",
+    "Afrique du Sud": "ZAR",
+    "Inde": "INR",
+    "Brésil": "BRL",
+    "Australie": "AUD",
+    "Chine": "CNY",
+    "Ghana": "GHS",
+    "Kenya": "KES"
 }
 
-def display_category(field, code):
-    return LABELS[field][code]
+CURRENCY_SYMBOLS = {
+    "XAF": "FCFA", "XOF": "FCFA", "EUR": "€",
+    "USD": "$", "GBP": "£", "CAD": "CA$",
+    "NGN": "₦", "MAD": "MAD", "CHF": "CHF",
+    "JPY": "¥", "ZAR": "R", "INR": "₹",
+    "BRL": "R$", "AUD": "A$", "CNY": "¥",
+    "GHS": "GH₵", "KES": "KSh"
+}
+
+# ============================================================
+# 5. DESIGN
+# ============================================================
+
+dark = st.session_state.theme == "Sombre"
+
+bg = "#0B1220" if dark else "#F4F6FA"
+fg = "#E8EDF5" if dark else "#17233C"
+sidebar = "#111827" if dark else "#101C35"
+card = "#182338" if dark else "#FFFFFF"
+
+st.markdown(f"""
+<style>
+.stApp {{
+    background-color: {bg};
+    color: {fg};
+}}
+
+[data-testid="stSidebar"] {{
+    background-color: {sidebar};
+}}
+
+[data-testid="stSidebar"] * {{
+    color: white !important;
+}}
+
+h1, h2, h3 {{
+    color: {fg};
+    font-weight: 750;
+}}
+
+.metric-card {{
+    background: {card};
+    padding: 21px;
+    border-radius: 14px;
+    border: 1px solid #65708333;
+    min-height: 112px;
+}}
+
+.metric-label {{
+    font-size: 12px;
+    opacity: .75;
+    font-weight: 700;
+}}
+
+.metric-value {{
+    font-size: 27px;
+    font-weight: 800;
+    margin-top: 9px;
+}}
+
+[data-testid="stMetric"] {{
+    background: {card};
+    padding: 14px;
+    border-radius: 12px;
+    border: 1px solid #65708333;
+}}
+
+div.stButton > button,
+div.stFormSubmitButton > button {{
+    background: #D5A94B;
+    color: #142544;
+    border: none;
+    border-radius: 9px;
+    font-weight: 750;
+    min-height: 42px;
+}}
+
+div.stButton > button:hover,
+div.stFormSubmitButton > button:hover {{
+    background: #E8BE61;
+    color: #142544;
+}}
+
+div[data-testid="stDataFrame"] {{
+    border-radius: 12px;
+}}
+
+section[data-testid="stSidebar"] {{
+    border-right: 1px solid #65708333;
+}}
+
+</style>
+""", unsafe_allow_html=True)
 
 
-# =====================================================
-# 4. CHARGEMENT DES DONNEES ET DU MODELE
-# =====================================================
+# ============================================================
+# 6. CHARGEMENT DES DONNEES ET DU MODELE
+# ============================================================
 
 @st.cache_data
 def load_data():
+    if not DATA_PATH.exists():
+        raise FileNotFoundError(f"Dataset introuvable : {DATA_PATH}")
 
     df = pd.read_csv(
         DATA_PATH,
@@ -299,45 +348,50 @@ def load_data():
         names=COLUMNS
     )
 
-    if len(df.columns) != 21:
-        raise ValueError("Le dataset doit contenir 21 colonnes.")
+    if df.shape[1] != 21 or len(df) == 0:
+        raise ValueError("Structure du dataset incorrecte.")
 
     if not set(df["target"].unique()).issubset({1, 2}):
-        raise ValueError("Les valeurs de la variable target sont incorrectes.")
+        raise ValueError("Les classes du dataset doivent être 1 et 2.")
 
     return df
 
 
 @st.cache_resource
 def load_model():
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(
+            "Modèle introuvable. Exécute d'abord python model.py."
+        )
+
     return joblib.load(MODEL_PATH)
 
 
 try:
-
     data = load_data()
     model = load_model()
 
     X = data[FEATURE_COLUMNS].copy()
     y = (data["target"] == 1).astype(int)
 
-except Exception as error:
+    if hasattr(model, "feature_names_in_"):
+        if list(model.feature_names_in_) != FEATURE_COLUMNS:
+            raise ValueError("Les variables du modèle ne correspondent pas au dataset.")
 
+    if not hasattr(model, "predict_proba"):
+        raise ValueError("Le modèle ne permet pas de calculer les probabilités.")
+
+    good_index = list(model.classes_).index(1)
+
+except Exception as e:
     st.error("Impossible de charger les données ou le modèle.")
-
-    st.code(str(error))
-
-    st.info(
-        "Vérifie les fichiers data/german.data "
-        "et models/credit_model.pkl."
-    )
-
+    st.exception(e)
     st.stop()
 
 
-# =====================================================
-# 5. EVALUATION DU MODELE
-# =====================================================
+# ============================================================
+# 7. EVALUATION DU MODELE
+# ============================================================
 
 X_train, X_test, y_train, y_test = train_test_split(
     X,
@@ -348,44 +402,32 @@ X_train, X_test, y_train, y_test = train_test_split(
 )
 
 predictions = model.predict(X_test)
-
 probabilities = model.predict_proba(X_test)
 
-good_index = list(model.classes_).index(1)
+test_good_probs = probabilities[:, good_index]
 
-good_probabilities = probabilities[:, good_index]
+metrics = {
+    "Accuracy": accuracy_score(y_test, predictions),
+    "Precision": precision_score(y_test, predictions, zero_division=0),
+    "Recall": recall_score(y_test, predictions, zero_division=0),
+    "F1-score": f1_score(y_test, predictions, zero_division=0),
+    "ROC-AUC": roc_auc_score(y_test, test_good_probs)
+}
 
-accuracy = accuracy_score(y_test, predictions)
-
-precision = precision_score(
-    y_test, predictions, zero_division=0
-)
-
-recall = recall_score(
-    y_test, predictions, zero_division=0
-)
-
-f1 = f1_score(
-    y_test, predictions, zero_division=0
-)
-
-auc = roc_auc_score(
-    y_test, good_probabilities
-)
-
-matrix = confusion_matrix(
-    y_test,
-    predictions,
-    labels=[0, 1]
-)
+matrix = confusion_matrix(y_test, predictions, labels=[0, 1])
 
 
-# =====================================================
-# 6. COMPOSANT POUR LES CARTES
-# =====================================================
+# ============================================================
+# 8. FONCTIONS UTILITAIRES
+# ============================================================
+
+def header(title, subtitle=""):
+    st.title(title)
+    if subtitle:
+        st.caption(subtitle)
+
 
 def metric_card(label, value):
-
     st.markdown(
         f"""
         <div class="metric-card">
@@ -397,337 +439,411 @@ def metric_card(label, value):
     )
 
 
-def page_header(title, subtitle):
-
-    st.markdown(
-        f'<div class="main-title">{title}</div>',
-        unsafe_allow_html=True
-    )
-
-    st.markdown(
-        f'<div class="subtitle">{subtitle}</div>',
-        unsafe_allow_html=True
-    )
+def pretty_code(field, code):
+    return LABELS.get(field, {}).get(code, str(code))
 
 
-# =====================================================
-# 7. NAVIGATION
-# =====================================================
+def money(value, currency):
+    symbol = CURRENCY_SYMBOLS.get(currency, currency)
+    return f"{value:,.2f} {symbol}".replace(",", " ")
+
+
+def get_feature_importances():
+    try:
+        preprocessor = model.named_steps["preprocessor"]
+        classifier = model.named_steps["classifier"]
+
+        names = preprocessor.get_feature_names_out()
+        importance = classifier.feature_importances_
+
+        series = pd.Series(
+            importance,
+            index=names
+        ).sort_values(ascending=False).head(15)
+
+        readable_names = []
+
+        for name in series.index:
+            name = str(name)
+            name = name.replace("num__", "")
+            name = name.replace("cat__", "")
+            name = name.replace("_", " ")
+            readable_names.append(name)
+
+        series.index = readable_names
+        return series
+
+    except Exception:
+        return None
+
+
+def repayment(amount, months, annual_rate):
+    if amount <= 0 or months <= 0:
+        raise ValueError("Le montant et la durée doivent être positifs.")
+
+    rate = annual_rate / 100 / 12
+
+    if rate == 0:
+        payment = amount / months
+    else:
+        payment = amount * rate / (1 - (1 + rate) ** (-months))
+
+    balance = float(amount)
+    rows = []
+
+    for month in range(1, months + 1):
+        interest = balance * rate
+
+        if month == months:
+            principal = balance
+            actual_payment = principal + interest
+        else:
+            principal = min(balance, payment - interest)
+            actual_payment = payment
+
+        balance = max(0, balance - principal)
+
+        rows.append({
+            "Mois": month,
+            "Mensualité": actual_payment,
+            "Capital": principal,
+            "Intérêt": interest,
+            "Solde": balance
+        })
+
+    return payment, pd.DataFrame(rows)
+
+
+def pdf_report(result):
+    try:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.platypus import (
+            SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+        )
+        from reportlab.lib import colors
+        from reportlab.lib.styles import getSampleStyleSheet
+
+        buffer = BytesIO()
+
+        document = SimpleDocTemplate(
+            buffer,
+            pagesize=A4,
+            rightMargin=40,
+            leftMargin=40
+        )
+
+        styles = getSampleStyleSheet()
+
+        story = [
+            Paragraph(
+                "CREDIT RISK AI",
+                styles["Title"]
+            ),
+            Paragraph(
+                "Rapport d'évaluation pédagogique",
+                styles["Heading2"]
+            ),
+            Spacer(1, 20)
+        ]
+
+        table_data = [["Indicateur", "Résultat"]]
+
+        for key, value in result.items():
+            safe_key = html.escape(str(key))
+            safe_value = html.escape(str(value))
+            table_data.append([safe_key, safe_value])
+
+        table = Table(
+            table_data,
+            colWidths=[210, 270]
+        )
+
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#17233C")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.lightgrey),
+            ("PADDING", (0, 0), (-1, -1), 9),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE")
+        ]))
+
+        story.append(table)
+        story.append(Spacer(1, 20))
+
+        story.append(Paragraph(
+            "Rapport pédagogique. Ce résultat ne constitue pas "
+            "une décision financière ou bancaire.",
+            styles["Italic"]
+        ))
+
+        document.build(story)
+        buffer.seek(0)
+
+        return buffer
+
+    except ImportError:
+        return None
+
+
+# ============================================================
+# 9. SIDEBAR ET NAVIGATION
+# ============================================================
 
 with st.sidebar:
 
     st.markdown("## 💳 CREDIT RISK AI")
 
-    st.markdown("### Prepared by TONGUE MOULET Louise Ashley")
+    st.markdown("### Prepared by")
+    st.markdown("**TONGUE MOULET Louise Ashley**")
+
     st.caption("Machine Learning Project")
 
-    # Optional creator photo: upload it directly in the app sidebar.
-    creator_photo = st.file_uploader(
-        "Ajouter ma photo",
-        type=["png", "jpg", "jpeg"],
-        key="creator_photo"
-    )
-    if creator_photo is not None:
-        st.image(creator_photo, caption="TONGUE MOULET Louise Ashley", use_container_width=True)
+    # PHOTO PERMANENTE DE LA CRÉATRICE
+    PHOTO_PATH = BASE_DIR / "assets" / "Creator.jpg.jpeg"
+    if PHOTO_PATH.exists():
+        st.image(str(PHOTO_PATH), width="stretch")
     else:
-        st.caption("Photo de présentation : à ajouter")
-    st.markdown("---")
+        st.caption("Photo de présentation indisponible.")
+        st.caption("Photo de présentation indisponible.")
+
+    st.divider()
 
     st.caption("INTELLIGENT CREDIT ANALYSIS")
 
-    st.markdown("---")
+    pages = [
+        T("Dashboard"),
+        T("evaluate"),
+        T("analysis"),
+        T("simulator"),
+        T("compare"),
+        T("history"),
+        T("settings"),
+        T("about")
+    ]
 
     page = st.radio(
-        "NAVIGATION",
-        [
-            "🏠 Dashboard",
-            "📋 Évaluation du crédit",
-            "📊 Analyse du modèle",
-            "ℹ️ À propos"
-        ]
+        T("nav"),
+        pages
     )
 
-    st.markdown("---")
+    st.divider()
 
-    st.caption("MACHINE LEARNING")
+    st.caption("Random Forest Classifier")
+    st.caption("CREDIT RISK AI | VERSION 2.1")
 
-    st.markdown("**Random Forest Classifier**")
+# ============================================================
+# 10. DASHBOARD
+# ============================================================
 
-    st.caption("Version 1.0")
+if page == T("Dashboard"):
 
-
-# =====================================================
-# 8. DASHBOARD
-# =====================================================
-
-if page == "🏠 Dashboard":
-
-    page_header(
+    header(
         "Credit Risk AI",
-        "Une application pédagogique d'exploration et d'auto-évaluation du risque de crédit."
+        "Plateforme intelligente d'analyse et de simulation du risque de crédit."
     )
 
-    st.info(
-        "Credit Risk AI est un outil éducatif d'auto-évaluation. "
-        "Il fournit une estimation issue d'un modèle Machine Learning; "
-        "il ne remplace pas une analyse financière professionnelle "
-        "et ne prend aucune décision bancaire réelle."
-    )
+    st.warning(T("disclaimer"))
 
     st.markdown(
-        "**TONGUE MOULET Louise Ashley**  ·  "
-        "Machine Learning learning project"
+        "**TONGUE MOULET Louise Ashley** · Machine Learning Project"
     )
 
     total = len(data)
+    good = int((data.target == 1).sum())
+    bad = int((data.target == 2).sum())
 
-    good = int((data["target"] == 1).sum())
+    # Indicateurs principaux
+    c1, c2, c3, c4 = st.columns(4)
 
-    bad = int((data["target"] == 2).sum())
+    with c1:
+        metric_card("TOTAL DES DOSSIERS", f"{total:,}".replace(",", " "))
 
-    good_rate = good / total * 100
-
-    bad_rate = bad / total * 100
-
-    # Cartes statistiques
-
-    col1, col2, col3, col4 = st.columns(4)
-
-    with col1:
-        metric_card("DOSSIERS ANALYSÉS", f"{total:,}".replace(",", " "))
-
-    with col2:
+    with c2:
         metric_card("BONS CRÉDITS", f"{good:,}".replace(",", " "))
 
-    with col3:
-        metric_card("MAUVAIS CRÉDITS", f"{bad:,}".replace(",", " "))
+    with c3:
+        metric_card("CRÉDITS À RISQUE", f"{bad:,}".replace(",", " "))
 
-    with col4:
-        metric_card("TAUX DE BONS CRÉDITS", f"{good_rate:.1f}%")
+    with c4:
+        metric_card("PART DES BONS CRÉDITS", f"{good / total * 100:.1f}%")
 
-    st.write("")
-
-    st.subheader("Vue d'ensemble du portefeuille")
+    st.subheader("Vue d'ensemble")
 
     left, right = st.columns(2)
 
+    # Graphique des classes
     with left:
+        st.markdown("**Répartition des classes historiques**")
 
-        st.markdown("**Répartition des dossiers de crédit**")
+        class_distribution = pd.Series({
+            "Bons crédits": good,
+            "Crédits à risque": bad
+        })
 
-        distribution = pd.DataFrame({
-            "Nombre de dossiers": [good, bad]
-        }, index=["Bon crédit", "Mauvais crédit"])
+        st.bar_chart(class_distribution)
 
-        st.bar_chart(distribution)
+        st.caption("Répartition des 1 000 dossiers du dataset.")
 
-        st.caption(
-            f"Bons crédits : {good_rate:.1f}% | "
-            f"Mauvais crédits : {bad_rate:.1f}%"
-        )
-        st.markdown(
-            "### Interpretation\\n"
-            "Ce graphique compare les deux catégories présentes dans le dataset. "
-            "Il décrit les données historiques et ne représente pas une décision "
-            "sur un nouveau demandeur."
-        )
-
+    # Graphique des montants
     with right:
-
         st.markdown("**Distribution des montants de crédit**")
 
-        amount_distribution = pd.cut(
+        amounts = pd.cut(
             data["credit_amount"],
             bins=8
         ).value_counts(sort=False)
 
-        amount_distribution.index = (
-            amount_distribution.index.astype(str)
-        )
+        amounts.index = amounts.index.astype(str)
 
-        amount_distribution = amount_distribution.rename(
-            "Nombre de dossiers"
-        )
+        st.bar_chart(amounts)
 
-        st.bar_chart(amount_distribution)
-        st.markdown(
-            "### Interpretation\\n"
-            "Ce graphique regroupe les montants de crédit en intervalles. "
-            "Il permet d'observer comment les montants sont répartis "
-            "dans le dataset."
-        )
+    # Deuxième rangée de graphiques
+    left, right = st.columns(2)
 
-    st.divider()
-
-    st.subheader("Profil général des demandeurs")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-
-        st.markdown("**Répartition par tranche d'âge**")
+    with left:
+        st.markdown("**Répartition par âge**")
 
         age_groups = pd.cut(
             data["age"],
             bins=[0, 25, 35, 45, 55, 100],
-            labels=[
-                "18-25 ans",
-                "26-35 ans",
-                "36-45 ans",
-                "46-55 ans",
-                "Plus de 55 ans"
-            ]
+            labels=["18–25", "26–35", "36–45", "46–55", "56+"]
         )
 
-        age_distribution = age_groups.value_counts(
-            sort=False
+        st.bar_chart(
+            age_groups.value_counts(sort=False)
         )
 
-        st.bar_chart(age_distribution)
-        st.markdown(
-            "### Interpretation\\n"
-            "Cette visualisation montre la répartition des personnes "
-            "par tranche d'âge dans les données."
-        )
-
-    with col2:
-
+    with right:
         st.markdown("**Durée des crédits**")
 
-        duration_distribution = pd.cut(
+        duration_groups = pd.cut(
             data["duration"],
             bins=6
         ).value_counts(sort=False)
 
-        duration_distribution.index = (
-            duration_distribution.index.astype(str)
-        )
+        duration_groups.index = duration_groups.index.astype(str)
 
-        st.bar_chart(duration_distribution)
-        st.markdown(
-            "### Interpretation\\n"
-            "Cette visualisation regroupe les durées de crédit en intervalles "
-            "afin d'observer les durées les plus représentées."
-        )
+        st.bar_chart(duration_groups)
 
-    st.divider()
-
+    # Performances du modèle
     st.subheader("Performances du modèle")
 
-    c1, c2, c3, c4 = st.columns(4)
+    cols = st.columns(5)
 
-    c1.metric("Accuracy", f"{accuracy * 100:.2f}%")
-
-    c2.metric("Precision", f"{precision * 100:.2f}%")
-
-    c3.metric("Recall", f"{recall * 100:.2f}%")
-
-    c4.metric("ROC-AUC", f"{auc:.3f}")
+    for col, (name, value) in zip(cols, metrics.items()):
+        display = (
+            f"{value * 100:.1f}%"
+            if name != "ROC-AUC"
+            else f"{value:.3f}"
+        )
+        col.metric(name, display)
 
     st.caption(
-        "Les statistiques du portefeuille sont calculées sur "
-        "le dataset complet. Les performances sont calculées "
-        "sur les 200 dossiers du jeu de test."
+        "Performances mesurées sur 200 dossiers de test. "
+        "Ces résultats ne garantissent pas les performances sur d'autres populations."
     )
 
+# ============================================================
+# 11. EVALUATION DU CREDIT
+# ============================================================
 
-# =====================================================
-# 9. EVALUATION DU CREDIT
-# =====================================================
+elif page == T("evaluate"):
 
-elif page == "📋 Évaluation du crédit":
-
-    page_header(
-        "Évaluation du crédit",
-        "Renseignez les informations du demandeur pour "
-        "obtenir une estimation du modèle."
+    header(
+        T("evaluate"),
+        "Renseignez les informations du dossier à évaluer."
     )
 
     with st.form("credit_form"):
 
+        st.subheader("Contexte international")
+
+        c1, c2 = st.columns(2)
+
+        country = c1.selectbox(
+            T("country"),
+            list(COUNTRIES.keys()),
+            index=list(COUNTRIES.keys()).index("Cameroun")
+        )
+
+        currency = c2.selectbox(
+            T("currency"),
+            sorted(set(COUNTRIES.values())),
+            index=sorted(set(COUNTRIES.values())).index("XAF")
+        )
+
+        st.caption(
+            "Le pays et la monnaie sont des informations de contexte. "
+            "Ils ne modifient pas les prédictions du modèle."
+        )
+
         st.subheader("01 — Informations financières")
 
-        col1, col2 = st.columns(2)
+        a, b = st.columns(2)
 
-        with col1:
-
-            credit_amount = st.number_input(
-                "Montant du crédit (DM)",
+        with a:
+            amount = st.number_input(
+                T("amount"),
                 min_value=1,
                 max_value=100000,
                 value=2500
             )
 
             duration = st.number_input(
-                "Durée du crédit (mois)",
+                T("duration"),
                 min_value=1,
                 max_value=120,
                 value=24
             )
 
             checking = st.selectbox(
-                "Situation du compte courant",
+                "Compte courant",
                 list(LABELS["checking_account"]),
-                format_func=lambda x: display_category(
-                    "checking_account", x
-                )
+                format_func=lambda x: pretty_code("checking_account", x)
             )
 
             savings = st.selectbox(
-                "Situation de l'épargne",
+                "Épargne",
                 list(LABELS["savings"]),
-                format_func=lambda x: display_category(
-                    "savings", x
-                )
+                format_func=lambda x: pretty_code("savings", x)
             )
 
-        with col2:
-
-            installment_rate = st.selectbox(
-                "Part des mensualités dans le revenu disponible",
+        with b:
+            installment = st.selectbox(
+                "Taux d'effort",
                 [1, 2, 3, 4],
                 format_func=lambda x: {
-                    1: "35 % ou plus",
-                    2: "25 % à moins de 35 %",
-                    3: "20 % à moins de 25 %",
-                    4: "Moins de 20 %"
+                    1: "≥ 35 %",
+                    2: "25–35 %",
+                    3: "20–25 %",
+                    4: "< 20 %"
                 }[x]
             )
 
-            history = st.selectbox(
+            history_code = st.selectbox(
                 "Historique de crédit",
                 list(LABELS["credit_history"]),
-                format_func=lambda x: display_category(
-                    "credit_history", x
-                )
+                format_func=lambda x: pretty_code("credit_history", x)
             )
 
             purpose = st.selectbox(
                 "Objet du crédit",
                 list(LABELS["purpose"]),
-                format_func=lambda x: display_category(
-                    "purpose", x
-                )
+                format_func=lambda x: pretty_code("purpose", x)
             )
 
-            other_plans = st.selectbox(
+            plans = st.selectbox(
                 "Autres plans de paiement",
                 list(LABELS["other_installment_plans"]),
-                format_func=lambda x: display_category(
-                    "other_installment_plans", x
-                )
+                format_func=lambda x: pretty_code("other_installment_plans", x)
             )
-
-        st.divider()
 
         st.subheader("02 — Informations personnelles")
 
-        col3, col4 = st.columns(2)
+        a, b = st.columns(2)
 
-        with col3:
-
+        with a:
             age = st.number_input(
-                "Âge du demandeur",
+                "Âge",
                 min_value=18,
                 max_value=100,
                 value=30
@@ -736,164 +852,151 @@ elif page == "📋 Évaluation du crédit":
             employment = st.selectbox(
                 "Ancienneté professionnelle",
                 list(LABELS["employment"]),
-                format_func=lambda x: display_category(
-                    "employment", x
-                )
+                format_func=lambda x: pretty_code("employment", x)
             )
 
-            personal_status = st.selectbox(
+            personal = st.selectbox(
                 "Situation personnelle",
                 list(LABELS["personal_status"]),
-                format_func=lambda x: display_category(
-                    "personal_status", x
-                )
+                format_func=lambda x: pretty_code("personal_status", x)
             )
 
             job = st.selectbox(
                 "Profession",
                 list(LABELS["job"]),
-                format_func=lambda x: display_category(
-                    "job", x
-                )
+                format_func=lambda x: pretty_code("job", x)
             )
 
-        with col4:
-
-            residence_since = st.selectbox(
+        with b:
+            residence = st.selectbox(
                 "Ancienneté dans le logement",
-                [1, 2, 3, 4],
-                format_func=lambda x: f"Catégorie {x}"
-            )
-
-            housing = st.selectbox(
-                "Situation du logement",
-                list(LABELS["housing"]),
-                format_func=lambda x: display_category(
-                    "housing", x
-                )
-            )
-
-            dependents = st.selectbox(
-                "Nombre de personnes à charge",
-                [1, 2]
-            )
-
-            existing_credits = st.selectbox(
-                "Nombre de crédits existants",
                 [1, 2, 3, 4]
             )
 
-        st.divider()
+            housing = st.selectbox(
+                "Logement",
+                list(LABELS["housing"]),
+                format_func=lambda x: pretty_code("housing", x)
+            )
+
+            dependents = st.selectbox(
+                "Personnes à charge",
+                [1, 2]
+            )
+
+            credits = st.selectbox(
+                "Crédits existants",
+                [1, 2, 3, 4]
+            )
 
         st.subheader("03 — Informations complémentaires")
 
-        col5, col6 = st.columns(2)
+        a, b = st.columns(2)
 
-        with col5:
-
-            property_value = st.selectbox(
+        with a:
+            property_code = st.selectbox(
                 "Patrimoine",
                 list(LABELS["property"]),
-                format_func=lambda x: display_category(
-                    "property", x
-                )
+                format_func=lambda x: pretty_code("property", x)
             )
 
-            other_debtors = st.selectbox(
+            debtor = st.selectbox(
                 "Autres débiteurs",
                 list(LABELS["other_debtors"]),
-                format_func=lambda x: display_category(
-                    "other_debtors", x
-                )
+                format_func=lambda x: pretty_code("other_debtors", x)
             )
 
-        with col6:
-
+        with b:
             telephone = st.selectbox(
                 "Téléphone",
                 list(LABELS["telephone"]),
-                format_func=lambda x: display_category(
-                    "telephone", x
-                )
+                format_func=lambda x: pretty_code("telephone", x)
             )
 
-            foreign_worker = st.selectbox(
+            foreign = st.selectbox(
                 "Travailleur étranger",
                 list(LABELS["foreign_worker"]),
-                format_func=lambda x: display_category(
-                    "foreign_worker", x
-                )
+                format_func=lambda x: pretty_code("foreign_worker", x)
             )
 
         submitted = st.form_submit_button(
-            "LANCER L'ÉVALUATION",
-            use_container_width=True
+            T("run"),
+            width="stretch"
         )
 
     if submitted:
 
         applicant = pd.DataFrame([{
-
             "checking_account": checking,
             "duration": duration,
-            "credit_history": history,
+            "credit_history": history_code,
             "purpose": purpose,
-            "credit_amount": credit_amount,
+            "credit_amount": amount,
             "savings": savings,
             "employment": employment,
-            "installment_rate": installment_rate,
-            "personal_status": personal_status,
-            "other_debtors": other_debtors,
-            "residence_since": residence_since,
-            "property": property_value,
+            "installment_rate": installment,
+            "personal_status": personal,
+            "other_debtors": debtor,
+            "residence_since": residence,
+            "property": property_code,
             "age": age,
-            "other_installment_plans": other_plans,
+            "other_installment_plans": plans,
             "housing": housing,
-            "existing_credits": existing_credits,
+            "existing_credits": credits,
             "job": job,
             "dependents": dependents,
             "telephone": telephone,
-            "foreign_worker": foreign_worker
-
+            "foreign_worker": foreign
         }], columns=FEATURE_COLUMNS)
 
         try:
 
-            prediction = model.predict(applicant)[0]
-
+            prediction = int(model.predict(applicant)[0])
             probability = model.predict_proba(applicant)[0]
 
-            good_probability = probability[good_index] * 100
-
+            good_probability = float(probability[good_index] * 100)
             bad_probability = 100 - good_probability
+
+            result = {
+                "Date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "Pays": country,
+                "Monnaie": currency,
+                "Montant": amount,
+                "Durée (mois)": duration,
+                "Classe estimée": (
+                    "Bon crédit" if prediction == 1 else "Crédit à risque"
+                ),
+                "Probabilité bon crédit (%)": round(good_probability, 2),
+                "Probabilité crédit à risque (%)": round(bad_probability, 2)
+            }
+
+            st.session_state.last_result = result
+            st.session_state.last_applicant = applicant
+            st.session_state.last_probability = probability
+            st.session_state.last_prediction = prediction
 
             st.divider()
 
-            st.subheader("Résultat de l'évaluation")
+            st.subheader(T("prediction"))
 
             if prediction == 1:
-
                 st.success(
-                    "Selon le modèle, ce dossier est estimé dans la catégorie "
-                    "catégorie : BON CRÉDIT"
+                    "Classe 1 — catégorie historiquement associée aux bons crédits."
                 )
-
             else:
-
-                st.error(
-                    "Selon le modèle, ce dossier est estimé dans la catégorie "
-                    "catégorie : CRÉDIT À RISQUE"
+                st.warning(
+                    "Classe 2 — catégorie historiquement associée aux crédits à risque."
                 )
 
-            col1, col2 = st.columns(2)
+            x1, x2 = st.columns(2)
 
-            col1.metric(
-                "Probabilité estimée de bon crédit",
+            x1.metric(
+                T("good_prob"),
                 f"{good_probability:.2f}%"
             )
 
-            col2.metric(
-                "Probabilité estimée de mauvais crédit",
+            x2.metric(
+                T("bad_prob"),
                 f"{bad_probability:.2f}%"
             )
 
@@ -901,214 +1004,450 @@ elif page == "📋 Évaluation du crédit":
                 int(round(good_probability))
             )
 
-            st.info(
-                "Cette estimation correspond à la sortie "
-                "probabiliste du modèle. Elle ne constitue "
-                "pas une décision bancaire réelle ni une "
-                "garantie de remboursement."
+            st.caption(
+                "Ces valeurs sont des scores de probabilité produits par le modèle. "
+                "Elles ne constituent pas des garanties de remboursement."
             )
 
-        except Exception as error:
+            st.info(T("disclaimer"))
 
-            st.error("Une erreur est survenue pendant la prédiction.")
+            # Sauvegarde de la simulation
+            st.session_state.history.append(result.copy())
 
-            st.code(str(error))
+            st.success("Évaluation ajoutée à l'historique de la session.")
+
+            # Rapport PDF
+            pdf = pdf_report(result)
+
+            if pdf is not None:
+
+                st.download_button(
+                    T("report"),
+                    data=pdf,
+                    file_name="credit_risk_report.pdf",
+                    mime="application/pdf"
+                )
+
+            else:
+                st.info(
+                    "Pour activer le rapport PDF, installe ReportLab "
+                    "avec : pip install reportlab"
+                )
+
+            st.subheader("Importance globale des variables")
+
+            importance = get_feature_importances()
+
+            if importance is not None:
+                st.bar_chart(importance)
+
+                st.caption(
+                    "Importance globale des variables dans le modèle. "
+                    "Ce graphique n'explique pas causalement ce dossier particulier."
+                )
+
+        except Exception as e:
+            st.error("Une erreur est survenue pendant l'évaluation.")
+            st.exception(e)
 
 
-# =====================================================
-# 10. ANALYSE DU MODELE
-# =====================================================
+# ============================================================
+# 12. ANALYSE DU MODELE
+# ============================================================
 
-elif page == "📊 Analyse du modèle":
+elif page == T("analysis"):
 
-    page_header(
-        "Analyse du modèle",
-        "Évaluation technique du classificateur Random Forest."
+    header(
+        T("analysis"),
+        "Évaluation technique du modèle Random Forest."
     )
 
-    st.subheader("Performances globales")
+    cols = st.columns(5)
 
-    col1, col2, col3, col4, col5 = st.columns(5)
+    for col, (name, value) in zip(cols, metrics.items()):
 
-    col1.metric("Accuracy", f"{accuracy * 100:.2f}%")
+        display = (
+            f"{value * 100:.2f}%"
+            if name != "ROC-AUC"
+            else f"{value:.3f}"
+        )
 
-    col2.metric("Precision", f"{precision * 100:.2f}%")
-
-    col3.metric("Recall", f"{recall * 100:.2f}%")
-
-    col4.metric("F1-score", f"{f1 * 100:.2f}%")
-
-    col5.metric("ROC-AUC", f"{auc:.3f}")
-
-    st.divider()
+        col.metric(name, display)
 
     st.subheader("Matrice de confusion")
 
-    matrix_df = pd.DataFrame(
+    confusion_df = pd.DataFrame(
         matrix,
         index=[
-            "Réel : mauvais crédit",
+            "Réel : crédit à risque",
             "Réel : bon crédit"
         ],
         columns=[
-            "Prédit : mauvais crédit",
+            "Prédit : crédit à risque",
             "Prédit : bon crédit"
         ]
     )
 
     st.dataframe(
-        matrix_df,
+        confusion_df,
         use_container_width=True
     )
 
     st.caption(
-        "La matrice compare les catégories réellement "
-        "observées aux catégories prédites."
+        "Les lignes représentent les classes réelles et les colonnes les classes prédites."
     )
+
+    st.subheader("Comparaison des métriques")
+
+    st.bar_chart(
+        pd.Series(metrics)
+    )
+
+    st.subheader("Importance globale des variables")
+
+    importance = get_feature_importances()
+
+    if importance is not None:
+        st.bar_chart(importance)
+
+    st.subheader("Architecture technique")
+
+    st.markdown("""
+    **Pipeline de Machine Learning :**
+
+    1. Chargement du German Credit Dataset.
+    2. Séparation des variables explicatives et de la cible.
+    3. Imputation des valeurs manquantes.
+    4. Standardisation des variables numériques.
+    5. Encodage des variables catégorielles.
+    6. Classification avec Random Forest.
+
+    **Paramètres principaux :**
+    - 200 arbres de décision.
+    - `random_state = 42`.
+    - `class_weight = balanced`.
+    - Séparation entraînement/test : 80 % / 20 %.
+    """)
+
+    st.markdown("**Dataset :** 1 000 dossiers historiques.")
+
+    st.warning(
+        "Les performances mesurées sur ce jeu de test ne prouvent pas "
+        "la validité du modèle pour d'autres pays, populations ou périodes."
+    )
+
+
+# ============================================================
+# 13. SIMULATEUR DE CREDIT
+# ============================================================
+
+elif page == T("simulator"):
+
+    header(
+        T("simulator"),
+        "Calculateur d'échéancier illustratif, indépendant du modèle de classification."
+    )
+
+    c1, c2, c3 = st.columns(3)
+
+    amount_sim = c1.number_input(
+        "Capital",
+        min_value=1,
+        value=1000000,
+        step=50000
+    )
+
+    months = c2.number_input(
+        "Durée (mois)",
+        min_value=1,
+        max_value=360,
+        value=24
+    )
+
+    rate = c3.number_input(
+        T("rate"),
+        min_value=0.0,
+        max_value=100.0,
+        value=8.0,
+        step=0.25
+    )
+
+    currency_sim = st.selectbox(
+        "Monnaie",
+        sorted(set(COUNTRIES.values())),
+        index=sorted(set(COUNTRIES.values())).index("XAF")
+    )
+
+    payment, table = repayment(
+        float(amount_sim),
+        int(months),
+        float(rate)
+    )
+
+    total_payment = float(table["Mensualité"].sum())
+    total_interest = float(table["Intérêt"].sum())
+
+    st.subheader("Résultats de la simulation")
+
+    st.metric(
+        T("monthly"),
+        money(payment, currency_sim)
+    )
+
+    c1, c2 = st.columns(2)
+
+    c1.metric(
+        T("total"),
+        money(total_payment, currency_sim)
+    )
+
+    c2.metric(
+        T("interest"),
+        money(total_interest, currency_sim)
+    )
+
+    st.subheader("Échéancier de remboursement")
+
+    display_table = table.copy()
+
+    st.dataframe(
+        display_table.style.format({
+            "Mensualité": "{:,.2f}",
+            "Capital": "{:,.2f}",
+            "Intérêt": "{:,.2f}",
+            "Solde": "{:,.2f}"
+        }),
+        use_container_width=True
+    )
+
+    st.download_button(
+        "Télécharger l'échéancier CSV",
+        data=table.to_csv(index=False).encode("utf-8"),
+        file_name="echeancier_credit.csv",
+        mime="text/csv"
+    )
+
+    st.caption(
+        "Simulation mathématique avec un taux hypothétique. "
+        "Les montants sont exprimés dans la monnaie sélectionnée, sans conversion automatique."
+    )
+
+
+# ============================================================
+# 14. COMPARAISON
+# ============================================================
+
+elif page == T("compare"):
+
+    header(
+        T("compare"),
+        "Comparaison des simulations réalisées pendant la session."
+    )
+
+    if len(st.session_state.history) == 0:
+
+        st.info(
+            "Effectue au moins une évaluation depuis la page "
+            "Évaluation du crédit pour commencer."
+        )
+
+    else:
+
+        df = pd.DataFrame(st.session_state.history)
+
+        st.subheader("Toutes les simulations")
+
+        st.dataframe(
+            df,
+            use_container_width=True
+        )
+
+        if len(df) >= 2:
+
+            selected = st.multiselect(
+                "Sélectionner les simulations",
+                options=list(range(len(df))),
+                default=list(range(min(2, len(df)))),
+                format_func=lambda x: (
+                    f"Simulation {x + 1} — {df.iloc[x]['Date']}"
+                )
+            )
+
+            if selected:
+
+                st.subheader("Résultats comparés")
+
+                st.dataframe(
+                    df.iloc[selected],
+                    use_container_width=True
+                )
+
+        st.download_button(
+            "Exporter les simulations CSV",
+            data=df.to_csv(index=False).encode("utf-8"),
+            file_name="comparaison_credit.csv",
+            mime="text/csv"
+        )
+
+
+# ============================================================
+# 15. HISTORIQUE
+# ============================================================
+
+elif page == T("history"):
+
+    header(
+        T("history"),
+        "Historique des évaluations réalisées pendant la session."
+    )
+
+    if st.session_state.history:
+
+        df = pd.DataFrame(st.session_state.history)
+
+        st.metric(
+            "Nombre d'évaluations",
+            len(df)
+        )
+
+        st.dataframe(
+            df,
+            use_container_width=True
+        )
+
+        st.download_button(
+            "Exporter l'historique CSV",
+            data=df.to_csv(index=False).encode("utf-8"),
+            file_name="credit_history.csv",
+            mime="text/csv"
+        )
+
+        if st.button("Effacer l'historique de la session"):
+
+            st.session_state.history = []
+            st.rerun()
+
+    else:
+
+        st.info("Aucune évaluation enregistrée pour le moment.")
+
+
+# ============================================================
+# 16. PARAMETRES
+# ============================================================
+
+elif page == T("settings"):
+
+    header(
+        T("settings"),
+        "Personnalisation de l'application."
+    )
+
+    language = st.selectbox(
+        "Langue de l'application",
+        ["Français", "English"],
+        index=["Français", "English"].index(
+            st.session_state.language
+        )
+    )
+
+    theme = st.selectbox(
+        "Thème visuel",
+        ["Clair", "Sombre"],
+        index=["Clair", "Sombre"].index(
+            st.session_state.theme
+        )
+    )
+
+    if (
+        language != st.session_state.language
+        or theme != st.session_state.theme
+    ):
+
+        st.session_state.language = language
+        st.session_state.theme = theme
+        st.rerun()
 
     st.divider()
 
-    st.subheader("Comparaison des indicateurs")
+    st.subheader("Informations sur la version")
 
-    performance = pd.DataFrame({
+    st.markdown("""
+    **Application :** Credit Risk AI
 
-        "Score": [
-            accuracy,
-            precision,
-            recall,
-            f1,
-            auc
-        ]
+    **Version :** 2.1
 
-    }, index=[
-        "Accuracy",
-        "Precision",
-        "Recall",
-        "F1-score",
-        "ROC-AUC"
-    ])
+    **Moteur de classification :** Random Forest
 
-    st.bar_chart(performance)
+    **Interface :** Streamlit
+
+    **Langues :** Français / English
+
+    **Thèmes :** Clair / Sombre
+    """)
+
+    st.caption(
+        "Certains libellés détaillés restent en français dans cette version."
+    )
+
+
+# ============================================================
+# 17. A PROPOS
+# ============================================================
+
+elif page == T("about"):
+
+    header(
+        T("about"),
+        "Credit Risk AI — Projet de Machine Learning."
+    )
+
+    st.markdown("""
+    ## 💳 CREDIT RISK AI
+
+    **Créatrice : TONGUE MOULET Louise Ashley**
+
+    ### Présentation
+
+    Credit Risk AI est une application pédagogique de classification
+    du risque de crédit basée sur le Machine Learning.
+
+    Elle permet d'étudier des dossiers historiques et de produire
+    une estimation de leur catégorie de risque.
+
+    ### Technologies utilisées
+
+    - Python : langage de programmation.
+    - Pandas : manipulation des données.
+    - NumPy : calcul numérique.
+    - Scikit-learn : apprentissage automatique.
+    - Random Forest : algorithme de classification.
+    - Streamlit : création de l'application web.
+    - Joblib : sauvegarde du modèle.
+
+    ### Objectifs du projet
+
+    1. Explorer un jeu de données de crédit.
+    2. Préparer et transformer les données.
+    3. Entraîner un modèle de Machine Learning.
+    4. Évaluer ses performances.
+    5. Construire une interface interactive.
+    6. Présenter des simulations et des résultats.
+
+    ### Utilisation responsable
+
+    Le modèle est entraîné sur le German Credit Dataset historique.
+
+    Les résultats ne constituent pas une décision bancaire réelle.
+    Le modèle peut présenter des biais et ses performances ne sont
+    pas garanties sur d'autres populations ou périodes.
+
+    Le contexte international et les monnaies d'affichage ne
+    modifient pas les données utilisées pour son apprentissage.
+    """)
+
+    st.divider()
+
     st.markdown(
-        "### Interpretation\\n"
-        "Ce graphique compare plusieurs indicateurs d'évaluation. "
-        "Ils mesurent des aspects différents de la performance du modèle; "
-        "aucun indicateur isolé ne suffit à résumer sa fiabilité."
-    )
-
-    st.divider()
-
-    st.subheader("Architecture du modèle")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-
-        st.markdown("""
-        **Algorithme :** Random Forest
-
-        **Nombre d'arbres :** 200
-
-        **Prétraitement :**
-        - StandardScaler
-        - OneHotEncoder
-        - SimpleImputer
-
-        **Gestion des classes :** Balanced
-        """)
-
-    with col2:
-
-        st.markdown("""
-        **Dataset :** German Credit
-
-        **Nombre de dossiers :** 1 000
-
-        **Entraînement :** 80 %
-
-        **Test :** 20 %
-
-        **Séparation :** Stratifiée
-
-        **Random state :** 42
-        """)
-
-    st.caption(
-        "Les performances sont recalculées sur le même "
-        "découpage que celui utilisé lors de l'entraînement "
-        "dans model.py."
-    )
-
-
-# =====================================================
-# 11. A PROPOS
-# =====================================================
-
-elif page == "ℹ️ À propos":
-
-    page_header(
-        "À propos de Credit Risk AI",
-        "Une application intelligente d'analyse du risque de crédit."
-    )
-
-    st.markdown("""
-    <div class="section-card">
-
-    <h3>Présentation du projet</h3>
-
-    Credit Risk AI est un projet d'apprentissage conçu pour explorer
-    les données de crédit et comprendre le fonctionnement du
-    Machine Learning. Il utilise un modèle Random Forest pour
-    produire une estimation à partir des informations saisies.
-
-    <h4>Créatrice</h4>
-    TONGUE MOULET Louise Ashley — jeune étudiante qui découvre et apprend
-    les outils de l'analyse de données et du Machine Learning
-    à travers ce projet pratique.
-
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("""
-    <div class="section-card">
-
-    <h3>Technologies utilisées</h3>
-
-    - Python
-    - Pandas
-    - Scikit-learn
-    - Random Forest
-    - Streamlit
-    - Joblib
-
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("""
-    <div class="section-card">
-
-    <h3>Objectifs du projet</h3>
-
-    - Faciliter l'analyse des demandes de crédit.
-    - Identifier les profils présentant différents niveaux de risque.
-    - Présenter les résultats de manière claire.
-    - Utiliser le Machine Learning comme outil d'aide à l'analyse.
-
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("---")
-
-    st.markdown("""
-    <div class="section-card">
-    <h3>Limites et utilisation responsable</h3>
-    Cette application est un outil pédagogique d'auto-évaluation et
-    d'exploration. Les estimations dépendent des données historiques
-    et du modèle; elles ne garantissent pas un remboursement et ne
-    doivent pas servir seules à prendre une décision financière réelle.
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.caption(
-        "CREDIT RISK AI | Machine Learning Project | Version 1.1 | TONGUE MOULET Louise Ashley"
+        "**CREDIT RISK AI | VERSION 2.1 | TONGUE MOULET Louise Ashley**"
     )
